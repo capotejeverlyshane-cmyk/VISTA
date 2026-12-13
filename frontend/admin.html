@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="admin.css?v=2">
+  <link rel="stylesheet" href="admin.css?v=4">
 </head>
 <body>
   <!-- Admin Login Gate -->
@@ -33,8 +33,20 @@
         <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 3h4a2 2 0 012 2v14a2 2 0 01-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
         Sign In
       </button>
+      <button type="button" id="forgotAdminPassword" class="btn secondary small">Forgot password?</button>
     </div>
   </div>
+  <dialog id="recoveryDialog" class="account-recovery">
+    <h2>Recover your VISTA account</h2>
+    <form id="recoveryRequest"><label>Registered administrator email<input type="email" name="email" autocomplete="email" required></label>
+      <button class="btn primary">Send reset code</button></form>
+    <form id="recoveryReset" hidden><label>Email code<input name="code" autocomplete="one-time-code" minlength="32" maxlength="32" required></label>
+      <label>New password (at least 12 characters)<input type="password" name="password" autocomplete="new-password" minlength="12" maxlength="128" required></label>
+      <button class="btn primary">Reset password</button></form>
+    <p id="recoveryStatus" role="status"></p>
+    <button type="button" class="btn secondary" id="recoveryHaveCode">I already have a code</button>
+    <button type="button" class="btn secondary" id="recoveryClose">Close</button>
+  </dialog>
 
   <!-- Mobile Topbar -->
   <div class="mobile-topbar" id="mobileTopbar">
@@ -85,6 +97,7 @@
           </span>
           <span class="nav-label">Interaction Logs</span>
         </a>
+        <a href="#" class="nav-item" data-target="audit"><span class="nav-label">Activity audit</span></a>
         <a href="#" class="nav-item" data-target="directory">
           <span class="nav-icon">
             <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2" ry="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/></svg>
@@ -122,6 +135,21 @@
           <p class="topbar-subtitle" id="pageSubtitle">Monitor your VISTA system at a glance</p>
         </div>
         <div class="topbar-right">
+          <div id="adminAlerts" class="admin-alerts">
+            <button type="button" id="alertsBellBtn" class="alerts-bell-btn" aria-label="Notifications" aria-expanded="false" aria-controls="alertsPanel">
+              <svg width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M18 8a6 6 0 00-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
+              <span id="alertsUnreadCount" class="alerts-count" hidden>0</span>
+            </button>
+            <section id="alertsPanel" class="alerts-panel" aria-label="Admin notifications" hidden>
+              <div class="alerts-header"><h2>Notifications</h2><button type="button" id="closeAlertsBtn" class="btn secondary small" aria-label="Close notifications">Close</button></div>
+              <p id="alertsStatus" class="alerts-status" role="status">Loading notifications...</p>
+              <div id="alertsList" class="alerts-list"></div>
+              <div class="alerts-pagination">
+                <button type="button" id="alertsPrevBtn" class="btn secondary small" disabled>Previous</button>
+                <button type="button" id="alertsNextBtn" class="btn secondary small" disabled>Next</button>
+              </div>
+            </section>
+          </div>
           <div class="status-pill" id="serverStatus">
             <span class="status-dot online"></span>
             <span>System Online</span>
@@ -406,6 +434,16 @@
         </section>
 
         <!-- Directory Management Section -->
+        <section id="audit" class="view-section"><div class="card" style="padding:20px">
+          <form id="auditFilters" class="audit-filters">
+            <label>Search activity<input type="search" name="q" maxlength="160" placeholder="User, action, or description"></label>
+            <label>Role<select name="role"><option value="">All roles</option><option>administrator</option><option>citizen</option><option>guest</option><option>system</option></select></label>
+            <label>Status<select name="status"><option value="">All statuses</option><option>completed</option><option>accepted</option><option>failed</option><option>needs review</option></select></label>
+            <button class="btn secondary">Search</button>
+          </form><p id="auditStatus" role="status"></p>
+          <div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Date and time</th><th>User</th><th>Role</th><th>Module</th><th>Action</th><th>Description</th><th>Status</th></tr></thead><tbody id="auditRows"></tbody></table></div>
+          <button class="btn secondary small" id="auditPrev" disabled>Previous</button> <button class="btn secondary small" id="auditNext" disabled>Next</button>
+        </div></section>
         <section id="directory" class="view-section">
           <div class="card">
             <div class="card-header">
@@ -602,7 +640,7 @@
           <button type="button" class="btn secondary" onclick="closeResolveModal()">Cancel</button>
           <button type="button" class="btn primary" id="confirmLinkBtn" onclick="handleLinkIntent()">
             <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg>
-            Link &amp; Dismiss
+            Link &amp; Resolve
           </button>
         </div>
       </div>
@@ -778,9 +816,19 @@
     <form method="dialog"><button class="btn secondary" id="retrainClose">Close</button></form>
   </dialog>
 
-  <!-- Toast -->
-  <div id="toast" class="toast"></div>
+  <div id="toast" class="toast">
+    <div class="toast-content">
+      <div role="status" aria-atomic="true">
+        <span id="toastMessage"></span>
+        <span id="toastPreview" dir="auto" hidden></span>
+      </div>
+      <button type="button" id="toastQuestion" hidden>View question</button>
+    </div>
+    <button type="button" id="toastClose" aria-label="Dismiss notification">&times;</button>
+  </div>
 
-  <script src="admin.js"></script>
+  <script src="admin-alerts.js?v=5"></script>
+  <script src="admin.js?v=5"></script>
+  <script src="admin-accounts.js"></script>
 </body>
 </html>

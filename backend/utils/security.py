@@ -2,6 +2,7 @@ import os
 from datetime import datetime, timedelta
 from typing import Optional
 import bcrypt
+import hashlib
 from jose import jwt, JWTError
 from dotenv import load_dotenv
 
@@ -27,6 +28,9 @@ def get_peppered_password(password: str) -> bytes:
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     """Verifies a plain password against a salted & peppered hash."""
+    if hashed_password.startswith("v2:"):
+        material = hashlib.sha256(get_peppered_password(plain_password)).hexdigest().encode()
+        return bcrypt.checkpw(material, hashed_password[3:].encode())
     peppers = [
         PASSWORD_PEPPER,
         "fallback-pepper-change-me-in-production",
@@ -46,8 +50,8 @@ def get_password_hash(password: str) -> str:
     """Hashes the password with salt (bcrypt automatic) and pepper."""
     peppered_password = get_peppered_password(password)
     salt = bcrypt.gensalt()
-    hashed = bcrypt.hashpw(peppered_password, salt)
-    return hashed.decode('utf-8')
+    hashed = bcrypt.hashpw(hashlib.sha256(peppered_password).hexdigest().encode(), salt)
+    return "v2:" + hashed.decode("utf-8")
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
     """Creates a JWT token."""

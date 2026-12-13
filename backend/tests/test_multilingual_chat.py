@@ -109,18 +109,20 @@ class MultilingualChatTests(unittest.TestCase):
 
         self.assertEqual(response, "Wala pang impormasyon para sa katanungang ito.")
 
-    def test_complete_queries_use_model_and_original_language(self):
+    def test_permit_questions_clarify_unspecified_procedures_and_classify_specific_ones(self):
         cases = (
-            ("What are the requirements for business permit?", "en"),
-            ("Ano ang requirements para sa business permit?", "tl"),
-            ("Unsay kinahanglan para sa MTOP?", "bis"),
-            ("business permit requirements", "en"),
-            ("Where can I renew my business permit?", "en"),
+            ("What are the requirements for business permit?", "en", "awaiting_business_permit_type"),
+            ("Ano ang requirements para sa business permit?", "tl", "awaiting_business_permit_type"),
+            ("Unsay kinahanglan para sa MTOP?", "bis", "awaiting_mtop_type"),
+            ("business permit requirements", "en", "awaiting_business_permit_type"),
+            ("Where can I renew my business permit?", "en", None),
+            ("Paano mag renew ng business permit?", "tl", None),
+            ("Unsay kinahanglan para sa new MTOP?", "bis", None),
         )
         answers = {"sample": {"answers": {"en": "English", "tl": "Tagalog", "bis": "Bisaya"}}}
         from utils.preprocess import clean_text
 
-        for message, language in cases:
+        for message, language, context in cases:
             with (
                 self.subTest(message=message),
                 patch("routers.chat.ANSWERS", answers),
@@ -128,25 +130,31 @@ class MultilingualChatTests(unittest.TestCase):
                 patch("routers.chat.get_confidence", return_value=0.9),
             ):
                 response = self.request_chat(message=message, language="auto")
+                self.assertEqual(response["language"], language)
+                self.assertEqual(response["context"], context)
+                if context:
+                    predict.assert_not_called()
+                    self.assertEqual(response["intent"], "disambiguation")
+                    continue
                 predict.assert_called_once_with(clean_text(message))
                 self.assertEqual(response["intent"], "sample")
-                self.assertEqual(response["language"], language)
                 self.assertEqual(response["reply"], answers["sample"]["answers"][language])
-                self.assertIsNone(response["context"])
 
-    def test_missing_confidence_does_not_crash_or_reject_prediction(self):
+    def test_missing_confidence_returns_unresolved(self):
         with (
             patch("routers.chat.ANSWERS", {"sample": {"answers": {"en": "Answer"}}}),
             patch("routers.chat.predict_intent", return_value="sample"),
             patch("routers.chat.get_confidence", return_value=None),
         ):
             response = self.request_chat(message="A complete question")
-        self.assertEqual(response["reply"], "Answer")
+        self.assertEqual(response["intent"], "unresolved")
+        self.assertNotEqual(response["reply"], "Answer")
 
     def test_threshold_and_missing_prediction(self):
         for intent, confidence, expected in (
-            ("sample", 0.349, "unresolved"),
-            ("sample", 0.35, "sample"),
+            ("sample", 0.799, "unresolved"),
+            ("sample", 0.80, "sample"),
+            ("sample", 0.801, "sample"),
             (None, None, "unresolved"),
         ):
             with (
@@ -242,7 +250,8 @@ class MultilingualChatTests(unittest.TestCase):
             patch("routers.chat.log_chat") as log,
         ):
             response = self.request_chat(message="A question", language="tl")
-        self.assertIn("Wala pang impormasyon", response["reply"])
+        self.assertEqual(response["language"], "tl")
+        self.assertIn("Wala pang tiyak na impormasyon", response["reply"])
         self.assertFalse(log.call_args.args[3])
 
 

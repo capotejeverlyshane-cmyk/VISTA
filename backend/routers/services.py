@@ -1,6 +1,7 @@
 import re
 from typing import Optional
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
+from services.citizen_identity import citizen_claims
 from pydantic import BaseModel
 from services.cache import ANSWERS, OFFICES,load_offices
 
@@ -74,7 +75,8 @@ class FeedbackRequest(BaseModel):
 
 
 @router.post("/feedback")
-def submit_feedback(req: FeedbackRequest):
+def submit_feedback(req: FeedbackRequest, request: Request):
+    claims = citizen_claims(request, required=False)
     try:
         resolved_intent = req.intent or req.predicted_intent or "unknown"
         is_helpful = req.helpful if req.helpful is not None else (req.feedback in ["positive", "helpful", "true"])
@@ -86,6 +88,8 @@ def submit_feedback(req: FeedbackRequest):
             "helpful": is_helpful,
             "comment": req.comment or "",
         }
+        if claims.get("email_verified"):
+            insert_payload["citizen_uid"] = claims["uid"]
         res = supabase.table("feedback").insert(insert_payload).execute()
         return {"status": "success", "data": res.data}
     except Exception as e:

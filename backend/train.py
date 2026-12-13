@@ -17,14 +17,10 @@ from sklearn.neural_network import MLPClassifier
 
 from utils.preprocess import clean_text
 
-# from services.nlp import SpaCyVectorTransformer
 from supabase_client import supabase
 
 MODEL_DIR = os.path.join(os.path.dirname(__file__), "models")
 os.makedirs(MODEL_DIR, exist_ok=True)
-
-
-import pandas as pd
 
 
 def load_data():
@@ -42,6 +38,7 @@ def load_data():
         intents_res = (
             supabase.table("intents")
             .select("id, intent_name")
+            .order("id")
             .range(start, start + page_size - 1)
             .execute()
         )
@@ -62,6 +59,7 @@ def load_data():
         phrases_res = (
             supabase.table("training_phrases")
             .select("intent_id, phrase")
+            .order("id")
             .range(start, start + page_size - 1)
             .execute()
         )
@@ -97,6 +95,9 @@ def load_data():
     base_dir = os.path.dirname(os.path.abspath(__file__))
     intents_path = os.path.join(base_dir, "intents.csv")
     phrases_path = os.path.join(base_dir, "training_phrases_augmented.csv")
+
+    if not os.path.exists(phrases_path):
+        phrases_path = os.path.join(base_dir, "training_phrases_cleaned.csv")
 
     intents_df = (
         pd.read_csv(intents_path)
@@ -193,116 +194,11 @@ def load_data():
     return df[["question", "intent"]]
 
 
-# def train_and_compare(compare_all: bool = False):
-#     df = load_data()
+def train_and_compare(compare_all: bool = False, on_progress=None, *, progress_callback=None):
+    # Older callers passed their stage callback as the first positional argument.
+    if callable(compare_all):
+        progress_callback, compare_all = compare_all, False
 
-#     X = df["question"]
-#     y = df["intent"]
-
-#     label_encoder = LabelEncoder()
-#     y_encoded = label_encoder.fit_transform(y)
-
-#     X_train, X_test, y_train, y_test = train_test_split(
-#         X, y_encoded, test_size=0.2, random_state=42
-#     )
-
-#     # Hybrid feature extraction: TF-IDF (keyword frequency) + SpaCy (semantic meaning)
-#     # Added max_features=3000 to prevent MemoryError on standard laptops
-#     hybrid_features = FeatureUnion([
-#         ("tfidf", TfidfVectorizer(ngram_range=(1, 2), max_features=3000)),
-#         ("spacy_vectors", SpaCyVectorTransformer()),
-#     ], transformer_weights={
-#         "tfidf": 1.0,
-#         "spacy_vectors": 0.5
-#     })
-
-#     models = {
-#         "logistic_regression": LogisticRegression(max_iter=2000, random_state=42),
-#         "svm": LinearSVC(max_iter=2000),
-#         "neural_network": MLPClassifier(hidden_layer_sizes=(256, 128), max_iter=2000, random_state=42)
-#     }
-
-#     results = {}
-#     best_name = None
-#     best_score = 0
-#     best_pipeline = None
-
-#     for name, clf in models.items():
-#         pipeline = Pipeline([
-#             ("features", hybrid_features),
-#             ("clf", clf)
-#         ])
-
-#         pipeline.fit(X_train, y_train)
-#         y_pred = pipeline.predict(X_test)
-#         acc = accuracy_score(y_test, y_pred)
-
-#         results[name] = {
-#             "accuracy": acc,
-#             "report": classification_report(
-#                 y_test,
-#                 y_pred,
-#                 labels=range(len(label_encoder.classes_)),
-#                 target_names=label_encoder.classes_,
-#                 output_dict=True,
-#                 zero_division=0
-#             )
-#         }
-
-#         print(f"{name}: {acc:.4f}")
-
-#         if acc > best_score:
-#             best_score = acc
-#             best_name = name
-#             best_pipeline = pipeline
-
-#     joblib.dump(best_pipeline, os.path.join(MODEL_DIR, "best_model.pkl"))
-#     joblib.dump(label_encoder, os.path.join(MODEL_DIR, "label_encoder.pkl"))
-
-#     metrics_data = {
-#         "best_model": best_name,
-#         "best_accuracy": best_score,
-#         "all_results": results
-#     }
-
-#     with open(os.path.join(MODEL_DIR, "metrics.json"), "w", encoding="utf-8") as f:
-#         json.dump(metrics_data, f, indent=2)
-
-#     # print("[INFO] Pushing training metrics to Supabase...")
-
-#     # try:
-#     #     metrics_batch = []
-#     #     for model_key, model_info in results.items():
-#     #         supabase.table("nlp_models").upsert({
-#     #             "model_name": model_key,
-#     #             "model_file": f"{model_key}.pkl",
-#     #             "accuracy": model_info.get("accuracy", 0.0)
-#     #         }).execute()
-
-#     #         report = model_info.get("report", {})
-#     #         for intent_name, scores in report.items():
-#     #             if isinstance(scores, dict) and "precision" in scores:
-#     #                 metrics_batch.append({
-#     #                     "model_name": model_key,
-#     #                     "intent_name": intent_name,
-#     #                     "precision": scores.get("precision", 0.0),
-#     #                     "recall": scores.get("recall", 0.0),
-#     #                     "f1_score": scores.get("f1-score", 0.0),
-#     #                     "support": int(scores.get("support", 0.0))
-#     #                 })
-
-#     #     chunk_size = 100
-#     #     for i in range(0, len(metrics_batch), chunk_size):
-#     #         chunk = metrics_batch[i:i+chunk_size]
-#     #         supabase.table("training_metrics").insert(chunk).execute()
-#     #     print(f"[INFO] Successfully uploaded {len(metrics_batch)} metrics to Supabase.")
-#     # except Exception as e:
-#     #     print(f"[ERROR] Failed to push metrics to Supabase: {e}")
-
-
-#     print(f"\nBest model: {best_name} ({best_score:.4f})")
-#     return metrics_data
-def train_and_compare(compare_all: bool = False, on_progress=None):
     # Loading, preparing, fitting/evaluating each model, saving, and reloading.
     total_steps = 4 + 2 * (3 if compare_all else 1)
 
@@ -311,7 +207,11 @@ def train_and_compare(compare_all: bool = False, on_progress=None):
             on_progress(round(100 * completed / total_steps), message)
 
     report_progress(0, "Loading training data")
+    if progress_callback:
+        progress_callback("Loading data")
     df = load_data()
+    if progress_callback:
+        progress_callback("Preparing dataset", samples=len(df), intents=int(df["intent"].nunique()))
     report_progress(1, "Preparing training and test samples")
 
     print(f"[INFO] Dataset: {len(df)} samples")
@@ -324,30 +224,32 @@ def train_and_compare(compare_all: bool = False, on_progress=None):
     print("\n[INFO] Samples per intent:")
     print(intent_counts)
 
-    rare_intents = intent_counts[intent_counts < 2].index
-    if not rare_intents.empty:
-        print(f"\n[INFO] Auto-duplicating {len(rare_intents)} single-sample intent(s) to satisfy stratified split: {list(rare_intents)}")
-        rare_subset = df[df["intent"].isin(rare_intents)].copy()
-        df = pd.concat([df, rare_subset], ignore_index=True)
+    if len(intent_counts) < 2:
+        raise ValueError("Training requires at least two intents.")
 
     X = df["question"].astype(str)
-    y = df["intent"].astype(str)
-
-    # ---------------------------------------------------------
-    # Encode labels
-    # ---------------------------------------------------------
-
     label_encoder = LabelEncoder()
-    y_encoded = label_encoder.fit_transform(y)
+    y_encoded = label_encoder.fit_transform(df["intent"].astype(str))
 
-    # ---------------------------------------------------------
-    # Hold out test set
-    # ---------------------------------------------------------
-
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y_encoded, test_size=0.20, random_state=42, stratify=y_encoded
+    # Keep singletons in training only. Copying them into the test set inflates scores.
+    eligible = np.flatnonzero(df["intent"].map(intent_counts).to_numpy() >= 2)
+    if not len(eligible):
+        raise ValueError("At least one intent needs two distinct phrases for evaluation.")
+    test_size = max(int(np.ceil(len(eligible) * 0.20)), len(np.unique(y_encoded[eligible])))
+    _, test_indices = train_test_split(
+        eligible, test_size=test_size, random_state=42, stratify=y_encoded[eligible]
     )
+    train_indices = np.setdiff1d(np.arange(len(df)), test_indices)
+    # Two-fold SVM calibration needs two training examples for every label.
+    if compare_all:
+        counts = np.bincount(y_encoded[train_indices])
+        extra = train_indices[counts[y_encoded[train_indices]] == 1]
+        train_indices = np.concatenate([train_indices, extra])
+    X_train, X_test = X.iloc[train_indices], X.iloc[test_indices]
+    y_train, y_test = y_encoded[train_indices], y_encoded[test_indices]
 
+    if progress_callback:
+        progress_callback("Dataset split", training_samples=len(X_train), testing_samples=len(X_test))
     print(f"\n[INFO] Training samples: {len(X_train)}")
     print(f"[INFO] Testing samples: {len(X_test)}")
 
@@ -433,7 +335,7 @@ def train_and_compare(compare_all: bool = False, on_progress=None):
                         batch_size=64,
                         learning_rate_init=0.001,
                         max_iter=60,
-                        early_stopping=True,
+                        early_stopping=len(X_train) >= 10 * len(intent_counts),
                         validation_fraction=0.10,
                         n_iter_no_change=5,
                         random_state=42,
@@ -458,9 +360,13 @@ def train_and_compare(compare_all: bool = False, on_progress=None):
         print(f"{'=' * 60}")
 
         report_progress(2 + 2 * index, f"Fitting {name.replace('_', ' ')}")
+        if progress_callback:
+            progress_callback("Training classifier", classifier=name)
         pipeline.fit(X_train, y_train)
 
         report_progress(3 + 2 * index, f"Evaluating {name.replace('_', ' ')}")
+        if progress_callback:
+            progress_callback("Evaluating classifier", classifier=name)
         y_pred = pipeline.predict(X_test)
 
         accuracy = accuracy_score(y_test, y_pred)
@@ -484,6 +390,15 @@ def train_and_compare(compare_all: bool = False, on_progress=None):
             "report": report,
         }
 
+        if progress_callback:
+            progress_callback(
+                "Classifier evaluated", classifier=name,
+                results={
+                    key: {k: v for k, v in value.items() if k != "report"}
+                    for key, value in results.items()
+                },
+            )
+
         print(f"Accuracy:     {accuracy:.4f}")
         print(f"Macro F1:     {macro_f1:.4f}")
         print(f"Weighted F1:  {weighted_f1:.4f}")
@@ -501,8 +416,8 @@ def train_and_compare(compare_all: bool = False, on_progress=None):
     if best_pipeline is None:
         raise RuntimeError("No model was successfully trained.")
 
-    # joblib.dump(best_pipeline, os.path.join(MODEL_DIR, "best_model_augmented.pkl"))
-    # joblib.dump(label_encoder, os.path.join(MODEL_DIR, "label_encoder_augmented.pkl"))
+    if progress_callback:
+        progress_callback("Saving model and metrics", best_model=best_name)
 
     report_progress(total_steps - 2, "Saving the model and evaluation results")
     joblib.dump(best_pipeline, os.path.join(MODEL_DIR, "best_model.pkl"))
@@ -539,7 +454,7 @@ def train_and_compare(compare_all: bool = False, on_progress=None):
     print(f"Weighted F1:  {best_result['weighted_f1']:.4f}")
 
     print(
-        f"\n[INFO] Model saved to: {os.path.join(MODEL_DIR, 'best_model_augmented.pkl')}"
+        f"\n[INFO] Model saved to: {os.path.join(MODEL_DIR, 'best_model.pkl')}"
     )
 
     report_progress(total_steps - 1, "Loading the trained model into VISTA")

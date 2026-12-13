@@ -1,5 +1,5 @@
 import { state } from './state.js';
-import { API_URL } from './config.js';
+import { API_URL, auth } from './config.js';
 import { timeNow, escapeHTML, showToast } from './utils.js';
 import { showView, setActiveNav, closeFeedbackModal, closeAllDotsMenus } from './ui.js';
 import { saveHistory } from './history.js';
@@ -13,12 +13,14 @@ export function clearChat() {
   if (!chatBox) return;
   state.autoScrollPaused = false;
   document.getElementById("scrollToBottomBtn")?.classList.remove("visible");
-  chatBox.replaceChildren(document.getElementById("welcomeHero"));
+  const hero = document.getElementById("welcomeHero");
+  chatBox.replaceChildren(...(hero ? [hero] : []));
 }
 
 export function startNewChat() {
   state.currentSessionId = Date.now().toString();
   state.currentMessages = [];
+  state.lastBotPayload = null;
   state.context = null;
   state.contextLanguage = null;
   sessionStorage.setItem("vista_current_session", state.currentSessionId);
@@ -28,6 +30,9 @@ export function startNewChat() {
 
 export function renderCurrentChat() {
   clearChat();
+  state.context = null;
+  state.contextLanguage = null;
+  state.lastBotPayload = null;
   if (!state.currentMessages || state.currentMessages.length === 0) return;
   
   let lastUserText = "";
@@ -39,14 +44,24 @@ export function renderCurrentChat() {
       const payload = {
         question: lastUserText,
         answer: msg.text,
-        intent: "",
-        language: state.language
+        intent: msg.intent || "",
+        context: msg.context || null,
+        language: msg.language || state.language
       };
+      state.lastBotPayload = payload;
+      state.context = payload.context;
+      state.contextLanguage = payload.context ? payload.language : null;
       addMessageActionButtons(wrapper, msg.text, payload);
     }
   });
   
   scrollChat();
+}
+
+function renderBotText(text) {
+  return typeof marked !== "undefined" && typeof DOMPurify !== "undefined"
+    ? DOMPurify.sanitize(marked.parse(text))
+    : escapeHTML(text);
 }
 
 export function addMessage(text, sender) {
@@ -56,8 +71,7 @@ export function addMessage(text, sender) {
   wrapper.className = `message ${sender}`;
 
   if (sender === "bot") {
-    const rawHTML = typeof marked !== 'undefined' ? marked.parse(text) : escapeHTML(text);
-    const parsedHTML = typeof DOMPurify !== 'undefined' ? DOMPurify.sanitize(rawHTML) : rawHTML;
+    const parsedHTML = renderBotText(text);
     wrapper.innerHTML = `
       <div class="avatar-dot" title="VISTA Assistant" aria-label="AI Assistant">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
@@ -122,22 +136,12 @@ export function typeMessage(messageElement, text, speed = 10) {
       if (state.stopTypingFlag) {
         clearInterval(state.typingInterval);
         state.typingInterval = null;
-        if (typeof marked !== 'undefined') {
-          bubble.innerHTML = marked.parse(text.substring(0, i));
-          bubble.classList.add('markdown-body');
-        }
         resolve();
         return;
       }
 
       i++;
-      if (typeof marked !== 'undefined') {
-        bubble.innerHTML = marked.parse(text.substring(0, i));
-        bubble.classList.add('markdown-body');
-      } else {
-        bubble.textContent = text.substring(0, i);
-      }
-      
+      bubble.innerHTML = renderBotText(text.substring(0, i));
       scrollChat();
       if (i >= text.length) {
         clearInterval(state.typingInterval);
@@ -285,7 +289,7 @@ export async function sendMessage() {
 
     const response = await fetch(`${API_URL}/chat`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(state.loggedIn && auth.currentUser ? { Authorization: `Bearer ${await auth.currentUser.getIdToken()}` } : {}) },
       body: JSON.stringify(payload),
       signal: controller.signal
     });
@@ -308,6 +312,14 @@ export async function sendMessage() {
 
       displayReply = `> ⚡ **Quick Summary** *(At a Glance)*\n>\n${bulletList}\n\n---\n\n### 📋 Complete Service Details (Panabo City Charter)\n\n${data.reply}`;
     }
+    if (data.review_queued === false) {
+      const warnings = {
+        en: "I couldn't send this question to the administrator for review. Please try again later.",
+        tl: "Hindi ko maipadala ang tanong na ito sa administrator para masuri. Pakisubukang muli mamaya.",
+        bis: "Wala nako mapadala ang pangutana sa administrador aron masusi. Palihog sulayi usab unya."
+      };
+      displayReply += "\n\n" + (warnings[data.language] || warnings.en);
+    }
     await typeMessage(botMsg, displayReply);
     if (state.stopTypingFlag) return;
 
@@ -315,13 +327,15 @@ export async function sendMessage() {
       question: text,
       answer: data.reply || "",
       intent: data.intent || "",
+      context: data.context || null,
       language: data.language || state.language
     };
 
     state.context = data.context || null;
     state.contextLanguage = state.context ? (data.language || null) : null;
 
-    state.currentMessages.push({ role: "bot", text: displayReply });
+    const { intent, context, language } = state.lastBotPayload;
+    state.currentMessages.push({ role: "bot", text: displayReply, intent, context, language });
     sessionStorage.setItem("vista_current_messages", JSON.stringify(state.currentMessages));
 
     // Save history as a full session
@@ -512,7 +526,12 @@ export function addMessageActionButtons(msgElement, text, payload = null, source
         btn.className = "btn-secondary btn-sm";
         btn.style.cssText = "font-size:12px; padding:6px 14px; border-radius:20px; cursor:pointer; background:var(--accent1, #2563eb); color:white; border:none; font-weight:500; transition:transform 0.15s ease;";
         btn.textContent = opt.label;
-        btn.onclick = () => quickAsk(opt.val);
+        btn.onclick = () => {
+          if (state.isSending) return;
+          state.context = payload.context;
+          state.contextLanguage = payload.language;
+          quickAsk(opt.val);
+        };
         disambigDiv.appendChild(btn);
       });
       row.appendChild(disambigDiv);
@@ -522,7 +541,7 @@ export function addMessageActionButtons(msgElement, text, payload = null, source
       const recoveryDiv = document.createElement("div");
       recoveryDiv.className = "fallback-recovery-actions";
       recoveryDiv.style.cssText = "display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; margin-bottom:6px;";
-      
+
       const dirBtn = document.createElement("button");
       dirBtn.className = "btn-secondary btn-sm";
       dirBtn.style.cssText = "font-size:12px; padding:6px 14px; border-radius:20px; cursor:pointer; background:var(--accent1, #2563eb); color:white; border:none; display:inline-flex; align-items:center; gap:6px; font-weight:500;";
@@ -560,7 +579,7 @@ export async function submitFeedback(payload, helpful, comment = null) {
     const feedbackUrl = `${API_URL}/api/feedback`;
     const res = await fetch(feedbackUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(state.loggedIn && auth.currentUser ? { Authorization: `Bearer ${await auth.currentUser.getIdToken()}` } : {}) },
       body: JSON.stringify({
         question: payload.question,
         answer: payload.answer || "",
@@ -582,7 +601,7 @@ export async function submitFeedback(payload, helpful, comment = null) {
     }
   } catch (error) {
     console.error("Feedback error:", error);
-    showToast("Feedback noted. Thank you!");
+    showToast("Could not send your feedback. Please try again.");
   }
 }
 

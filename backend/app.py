@@ -1,4 +1,4 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 import os
 import uvicorn
@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 
 from services.cache import init_cache
 from services.nlp import load_models
-from routers import chat, admin, services
+from routers import chat, admin, services, notifications, accounts
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -44,11 +44,14 @@ app.add_middleware(
 # Include routers
 app.include_router(chat.router)
 app.include_router(admin.router)
+app.include_router(notifications.router)
+app.include_router(notifications.alerts_router)
+app.include_router(accounts.router)
 app.include_router(services.router)
 
 @app.post("/feedback")
-def submit_feedback_root(req: services.FeedbackRequest):
-    return services.submit_feedback(req)
+def submit_feedback_root(req: services.FeedbackRequest, request: Request):
+    return services.submit_feedback(req, request)
 
 @app.get("/")
 def root():

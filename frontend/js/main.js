@@ -6,8 +6,7 @@ import {
 } from './ui.js';
 import { 
   listenAuthState, bindAuth, bindPhoneCountry, 
-  bindOTPInputs, bindPhoneInputValidation, bindEditProfileModal,
-  checkEmailSignInLink
+  bindOTPInputs, bindPhoneInputValidation, bindEditProfileModal
 } from './auth.js';
 import { 
   initVoiceInput 
@@ -37,26 +36,6 @@ window.closeModal = () => document.getElementById("modalOverlay")?.classList.rem
 window.closeFeedbackModal = () => document.getElementById("feedbackModalOverlay")?.classList.remove("show");
 window.confirmClearHistory = confirmClearHistory;
 window.clearArchived = clearArchived;
-window.closeLoginModal = () => document.getElementById("loginModalOverlay")?.classList.remove("show");
-window.toggleAuthMode = () => {
-    const emailForm = document.getElementById("emailLoginForm");
-    const phoneForm = document.getElementById("phoneLoginForm");
-    const modeLabel = document.getElementById("authModeLabel");
-    if(emailForm && emailForm.style.display !== "none") {
-        emailForm.style.display = "none";
-        if(phoneForm) phoneForm.style.display = "flex";
-        if(modeLabel) modeLabel.textContent = "Continue with Email";
-    } else {
-        if(phoneForm) phoneForm.style.display = "none";
-        if(emailForm) emailForm.style.display = "flex";
-        if(modeLabel) modeLabel.textContent = "Continue with Phone";
-    }
-};
-window.performEmailLogin = async () => { const { performEmailLogin } = await import('./auth.js'); performEmailLogin(); };
-window.performPhoneLogin = async () => { const { performPhoneLogin } = await import('./auth.js'); performPhoneLogin(); };
-window.verifyOTP = async () => { const { verifyOTP } = await import('./auth.js'); verifyOTP(); };
-window.resendOTP = async () => { const { resendOTP } = await import('./auth.js'); resendOTP(); };
-window.resetLoginModal = async () => { const { resetLoginModal } = await import('./auth.js'); resetLoginModal(); };
 
 document.addEventListener("DOMContentLoaded", () => {
   // 1. Theme & UI Settings
@@ -76,7 +55,6 @@ document.addEventListener("DOMContentLoaded", () => {
   bindOTPInputs();
   bindPhoneInputValidation();
   bindEditProfileModal();
-  checkEmailSignInLink();
   
   // 3. Chat & Voice
   initVoiceInput();

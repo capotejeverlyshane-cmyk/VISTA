@@ -2,6 +2,7 @@ import { state } from './state.js';
 import { truncate, showToast, escapeHTML } from './utils.js';
 import { renderCurrentChat, clearChat } from './chat.js';
 import { showView, setActiveNav, closeSidebarMobile, closeAllDotsMenus, showModal } from './ui.js';
+import { reportUserEvent } from './auth.js';
 
 /* ==================== HISTORY */
 export function getHistoryStorageKey() {
@@ -216,10 +217,12 @@ function deleteHistoryItem(id) {
 export function confirmClearHistory() {
   if (!state.loggedIn) return showToast("Please log in first.");
   showModal("Clear All History?", "This will remove all saved conversations for this account on this device.", () => {
+    const conversations = state.history.length;
     state.history = [];
     persistHistory();
     renderHistory();
     showToast("Chat history cleared.");
+    reportUserEvent("history_cleared", { conversations });
   });
 }
 

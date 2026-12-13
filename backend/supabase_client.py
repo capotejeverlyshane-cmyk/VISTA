@@ -19,3 +19,7 @@ if not url or not key:
     )
 
 supabase: Client = create_client(url, key)
+
+# Admin inbox access requires a backend-only Supabase key.
+notification_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
+notification_db = create_client(url, notification_key) if notification_key else supabase

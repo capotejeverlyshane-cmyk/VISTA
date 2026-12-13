@@ -6,14 +6,15 @@ import logging
 from collections import Counter
 from datetime import datetime
 from io import StringIO
-from fastapi import APIRouter, Body, Depends, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Request, Body, Depends, HTTPException, BackgroundTasks
 from fastapi.responses import Response
 from fastapi.security import OAuth2PasswordBearer
 from pydantic import BaseModel
 from typing import List, Optional
 
 from utils.security import verify_password, create_access_token
-from supabase_client import supabase
+from supabase_client import supabase, notification_db
+from services.activity import AdminActivityRoute, record
 from services.cache import (
     ANSWERS,
     add_training_phrase,
@@ -23,7 +24,7 @@ from services.cache import (
 )
 import train
 
-router = APIRouter(prefix="/api/admin")
+router = APIRouter(prefix="/api/admin", route_class=AdminActivityRoute)
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/admin/login")
 
 
@@ -33,10 +34,10 @@ class LoginRequest(BaseModel):
 
 
 @router.post("/login")
-def admin_login(req: LoginRequest):
+def admin_login(req: LoginRequest, request: Request):
     res = (
-        supabase.table("admin_users")
-        .select("password_hash")
+        notification_db.table("admin_users")
+        .select("*")
         .eq("username", req.username)
         .execute()
     )
@@ -49,20 +50,39 @@ def admin_login(req: LoginRequest):
         raise HTTPException(status_code=401, detail="Invalid admin credentials")
 
     # Generate JWT token
-    access_token = create_access_token(data={"sub": req.username})
+    request.state.admin_user = req.username
+    access_token = create_access_token(data={"sub": req.username, "ver": res.data[0].get("session_version", 0)})
     return {"status": "success", "token": access_token}
 
 
-def verify_admin_token(token: str = Depends(oauth2_scheme)):
+def verify_admin_token(request: Request, token: str = Depends(oauth2_scheme)):
     from utils.security import jwt, SECRET_KEY, ALGORITHM, JWTError
 
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        if not payload.get("sub"):
+        if not payload.get("sub") or not isinstance(payload.get("exp"), (int, float)):
             raise HTTPException(status_code=403, detail="Invalid token subject")
     except JWTError:
         raise HTTPException(status_code=403, detail="Could not validate credentials")
-    return True
+    if not session_is_current(payload):
+        raise HTTPException(403, detail="Sign in again to continue.")
+    request.state.admin_user = payload["sub"]
+    payload.setdefault("ver", 0)
+    return payload
+
+
+def session_is_current(claims):
+    rows = (
+        notification_db.table("admin_users").select("*")
+        .eq("username", claims["sub"]).limit(1).execute().data
+    )
+    return bool(rows and rows[0].get("session_version", 0) == claims.get("ver", 0))
+
+
+@router.post("/logout", dependencies=[Depends(verify_admin_token)])
+def admin_logout():
+    # AdminActivityRoute records the verified administrator before the client exits.
+    return {"status": "success"}
 
 
 class ChangePasswordRequest(BaseModel):
@@ -80,7 +100,7 @@ def change_password(req: ChangePasswordRequest, token: str = Depends(oauth2_sche
 
     # Fetch their current password hash
     res = (
-        supabase.table("admin_users")
+        notification_db.table("admin_users")
         .select("password_hash")
         .eq("username", username)
         .execute()
@@ -96,11 +116,11 @@ def change_password(req: ChangePasswordRequest, token: str = Depends(oauth2_sche
 
     # Update to new password
     new_hash = get_password_hash(req.new_password)
-    supabase.table("admin_users").update({"password_hash": new_hash}).eq(
+    notification_db.table("admin_users").update({"password_hash": new_hash}).eq(
         "username", username
     ).execute()
 
-    new_token = create_access_token({"sub": username})
+    new_token = create_access_token({"sub": username, "ver": payload.get("ver", 0)})
     return {
         "status": "success",
         "message": "Password updated successfully",
@@ -520,11 +540,12 @@ def update_articles(req: UpdateArticlesRequest):
         return {"status": "error", "message": str(e)}
 
 
-@router.post("/train", dependencies=[Depends(verify_admin_token)])
-def trigger_training():
+@router.post("/train")
+def trigger_training(claims=Depends(verify_admin_token)):
     from train import train_and_compare
 
     try:
+        record(claims["sub"], "administrator", "Training", "training_started", "Model training started.", "accepted")
         metrics = train_and_compare()
         # Reload models
         from services.nlp import load_models
@@ -851,7 +872,7 @@ def _update_training_progress(progress, message):
         training_state.update(progress=progress, message=message)
 
 
-def _execute_retraining():
+def _execute_retraining(actor):
     global previous_training_seconds
     try:
         metrics = train.train_and_compare(on_progress=_update_training_progress)
@@ -874,9 +895,13 @@ def _execute_retraining():
                 completed_at=datetime.now().astimezone().isoformat(),
             )
 
+        record(actor, "administrator", "Training", "training_finished", "Retraining failed.", "failed")
+    else:
+        record(actor, "administrator", "Training", "training_finished", "The trained model is ready.")
 
-@router.post("/retrain", dependencies=[Depends(verify_admin_token)])
-def retrain(background_tasks: BackgroundTasks):
+
+@router.post("/retrain")
+def retrain(background_tasks: BackgroundTasks, claims=Depends(verify_admin_token)):
     with training_lock:
         if training_state["status"] == "running":
             return {"status": "busy", "message": "Retraining is already in progress.", "state": training_state.copy()}
@@ -888,7 +913,7 @@ def retrain(background_tasks: BackgroundTasks):
         )
         snapshot = training_state.copy()
 
-    background_tasks.add_task(_execute_retraining)
+    background_tasks.add_task(_execute_retraining, claims["sub"])
     return {"status": "started", "message": "Model retraining initiated.", "state": snapshot}
 
 

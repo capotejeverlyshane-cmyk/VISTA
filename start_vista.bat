@@ -5,11 +5,14 @@ echo          STARTING VISTA SYSTEM (DEFENSE MODE)
 echo =======================================================
 echo.
 echo [1/2] Starting Frontend Web Server...
-start "VISTA Frontend (Port 8085)" cmd /k "cd frontend && echo Starting server... && 
-npx -y http-server . -p 5500 --cors -c-1"
+start "VISTA Frontend (Port 8085)" cmd /k "cd frontend && python -m http.server 8085 --bind 127.0.0.1"
 
 echo [2/2] Starting Python Backend Server...
-start "VISTA Backend (Port 8001)" cmd /k "cd backend && echo Activating Virtual Environment... && (if exist .venv\Scripts\activate (call .venv\Scripts\activate) else if exist venv\Scripts\activate (call venv\Scripts\activate)) && echo Starting FastAPI Server... && uvicorn app:app --reload --port 8001"
+set "VISTA_PYTHON=python"
+if exist backend\Scripts\python.exe set "VISTA_PYTHON=Scripts\python.exe"
+if exist backend\venv\Scripts\python.exe set "VISTA_PYTHON=venv\Scripts\python.exe"
+if exist backend\.venv\Scripts\python.exe set "VISTA_PYTHON=.venv\Scripts\python.exe"
+start "VISTA Backend (Port 8001)" cmd /k "cd backend && %VISTA_PYTHON% -m uvicorn app:app --reload --port 8001"
 
 echo.
 echo -------------------------------------------------------

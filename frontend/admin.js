@@ -9,11 +9,12 @@ async function adminFetch(url, options = {}) {
     options.headers['Authorization'] = `Bearer ${token}`;
   }
   const res = await fetch(url, options);
-  if (res.status === 401 || res.status === 403) {
+  if ((res.status === 401 || res.status === 403) && token === sessionStorage.getItem("vista_admin_token")) {
     // Token expired or invalid: reset session and show login gate
     sessionStorage.removeItem("vista_admin_auth");
     sessionStorage.removeItem("vista_admin_token");
     adminState.authenticated = false;
+    loadAlerts();
     const gate = document.getElementById("adminLoginGate");
     if (gate) {
       gate.style.display = "flex";
@@ -51,12 +52,13 @@ async function hashPassword(password) {
 }
 
 function hideAdminGate() {
+  loadAlerts();
   restoreRetrainStatus();
   const gate = document.getElementById("adminLoginGate");
   gate.style.opacity = "0";
   gate.style.visibility = "hidden";
   gate.style.pointerEvents = "none";
-  setTimeout(() => { gate.style.display = "none"; }, 300);
+  setTimeout(() => { if (adminState.authenticated) gate.style.display = "none"; }, 300);
 }
 
 function initAdminAuth() {
@@ -67,7 +69,6 @@ function initAdminAuth() {
 
   if (adminState.authenticated) {
     hideAdminGate();
-    return;
   }
 
   if (toggleBtn && passwordInput) {
@@ -93,7 +94,7 @@ async function handleAdminLogin() {
   const passwordInput = document.getElementById("adminPassword");
   const errorEl = document.getElementById("adminLoginError");
   const submitBtn = document.getElementById("adminLoginSubmit");
-  const password = passwordInput.value.trim();
+  const password = passwordInput.value;
 
   if (!password) {
     errorEl.textContent = "Please enter the administrator password.";
@@ -226,8 +227,20 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const logoutBtn = document.getElementById("logoutBtn");
   if (logoutBtn) {
-    logoutBtn.addEventListener("click", () => {
+    logoutBtn.addEventListener("click", async () => {
+      logoutBtn.disabled = true;
+      try {
+        const response = await adminFetch(`${API_URL}/api/admin/logout`, {
+          method: "POST", keepalive: true, signal: AbortSignal.timeout(4000)
+        });
+        if (!response.ok) throw new Error("Could not record administrator sign-out.");
+      } catch (error) {
+        console.warn("Sign-out audit unavailable", error);
+      }
       sessionStorage.removeItem("vista_admin_auth");
+      sessionStorage.removeItem("vista_admin_token");
+      adminState.authenticated = false;
+      loadAlerts();
       location.reload();
     });
   }
@@ -321,6 +334,7 @@ function formatTopicName(intentName) {
 
 /* ==================== NAVIGATION */
 const pageTitles = {
+  audit: { title: "Activity audit", subtitle: "Search account and system activity" },
   overview: { title: "Overview", subtitle: "Monitor your VISTA system at a glance" },
   knowledge: { title: "Knowledge Base", subtitle: "Manage topics, questions, and answers" },
   unmatched: { title: "Unmatched Queries", subtitle: "Review queries that VISTA couldn't answer" },
@@ -419,12 +433,6 @@ async function loadStats() {
       typeof data.feedback_count === "number" ? data.feedback_count : adminState.feedbackData.length || 0,
       1000
     );
-    if (document.getElementById("stat-resolved-rate")) {
-      animateValue("stat-resolved-rate", 0, data.resolved_rate !== undefined ? data.resolved_rate : 90.5, 1000, "%");
-    }
-    if (document.getElementById("stat-accuracy")) {
-      animateValue("stat-accuracy", 0, data.accuracy || 96.1, 1000, "%");
-    }
   } catch (err) {
     console.error("Failed to load stats", err);
   }
@@ -603,7 +611,7 @@ async function loadUnmatched() {
       const timeB = new Date(b.created_at || b.timestamp || 0).getTime();
       return timeB - timeA;
     });
-    renderUnmatched(adminState.unmatchedData);
+    filterUnmatched();
   } catch (err) {
     console.error("Failed to load unmatched", err);
     renderEmptyTable("unmatched-tbody", 4, "Unable to load data. Is the server running?");
@@ -636,11 +644,11 @@ function renderUnmatched(data) {
       <td><span class="badge ${confClass}">${confValue}</span></td>
       <td>
         <div style="display:flex;gap:0.4rem;align-items:center;">
-          <button class="btn primary small link-btn" data-question="${escapeHtml(item.question)}" data-question_id="${escapeHtml(item.id)}" title="Link query to existing topic">
+          <button class="btn primary small link-btn" title="Link query to existing topic">
             <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg>
             <span>Link</span>
           </button>
-          <button class="btn secondary small new-topic-btn" data-question="${escapeHtml(item.question)}" data-question_id="${escapeHtml(item.id)}" title="Create new topic from this query">
+          <button class="btn secondary small new-topic-btn" title="Create new topic from this query">
             <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             <span>New</span>
           </button>
@@ -651,6 +659,10 @@ function renderUnmatched(data) {
         </div>
       </td>
     `;
+    for (const button of tr.querySelectorAll(".link-btn, .new-topic-btn")) {
+      button.dataset.question = item.question;
+      button.setAttribute("data-question_id", item.id);
+    }
     tbody.appendChild(tr);
   });
 
@@ -875,6 +887,7 @@ function renderChatLogs(data) {
       <td>${escapeHtml(item.question || "")}</td>
       <td>
         <div style="font-weight:600;color:var(--text);font-size:13px;">${escapeHtml(formattedTopic)}</div>
+        ${item.needs_review ? '<span class="badge warning">Unanswered question</span>' : ''}
         ${item.intent ? `<div style="font-size:11px;color:var(--text-muted);font-family:monospace;margin-top:2px;">${escapeHtml(item.intent)}</div>` : ''}
       </td>
       <td><span class="badge ${confClass}">${confValue}</span></td>
@@ -1344,7 +1357,7 @@ async function handleLinkIntent() {
   } finally {
     if (confirmBtn) {
       confirmBtn.disabled = false;
-      confirmBtn.innerHTML = `<svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg> Link & Dismiss`;
+      confirmBtn.innerHTML = `<svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg> Link & Resolve`;
     }
   }
 }
@@ -1502,6 +1515,7 @@ async function handleChangePassword(e) {
       showToast("✅ Administrator password changed successfully.");
       if (data.access_token) {
         sessionStorage.setItem("vista_admin_token", data.access_token);
+        loadAlerts();
       }
       closeChangePasswordModal();
       closeProfileModal();
@@ -1567,21 +1581,29 @@ async function handleAddIntent(e) {
 
     const data = await res.json();
     if (data.status === "success") {
-      // If this topic was created from an unmatched query, auto-dismiss the query!
+      let resolutionError = "";
+      // A new topic resolves its originating unmatched query.
       if (adminState.unmatchedIdToDismissOnAdd) {
         try {
-          await adminFetch(`${API_URL}/api/admin/unresolved/dismiss`, {
+          const resolution = await adminFetch(`${API_URL}/api/admin/unresolved/dismiss`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ id: adminState.unmatchedIdToDismissOnAdd })
+            body: JSON.stringify({ id: adminState.unmatchedIdToDismissOnAdd, resolved: true })
           });
+          const result = await resolution.json();
+          if (!resolution.ok || result.status !== "success") {
+            throw new Error(result.message || result.detail || "Unable to resolve query.");
+          }
         } catch (e) {
-          console.error("Failed to auto-dismiss unmatched query", e);
+          console.error("Failed to resolve unmatched query", e);
+          resolutionError = e.message;
         }
         adminState.unmatchedIdToDismissOnAdd = null;
       }
 
-      showToast(mode === "edit" ? "✅ Topic updated successfully!" : "✅ Topic added successfully!");
+      showToast(resolutionError
+        ? `Topic saved, but query resolution failed: ${resolutionError}`
+        : mode === "edit" ? "✅ Topic updated successfully!" : "✅ Topic added successfully!");
       closeModal();
       loadStats();
       loadUnmatched();
@@ -1694,12 +1716,30 @@ function handleExportData() {
 }
 
 /* ==================== TOAST */
-function showToast(msg) {
-  const toast = document.getElementById("toast");
-  toast.textContent = msg;
+const toast = document.getElementById("toast");
+let toastTimer;
+
+function hideToast() {
+  clearTimeout(toastTimer);
+  toast.classList.remove("show");
+}
+
+document.getElementById("toastClose").addEventListener("click", event => {
+  event.stopPropagation();
+  hideToast();
+});
+
+function showToast(msg, preview = "", questionId = null) {
+  clearTimeout(toastTimer);
+  document.getElementById("toastMessage").textContent = msg;
+  const detail = document.getElementById("toastPreview");
+  detail.textContent = preview;
+  detail.hidden = !preview;
+  const question = document.getElementById("toastQuestion");
+  question.hidden = questionId == null;
+  question.dataset.id = questionId == null ? "" : String(questionId);
   toast.classList.add("show");
-  clearTimeout(toast._timer);
-  toast._timer = setTimeout(() => toast.classList.remove("show"), 3500);
+  toastTimer = setTimeout(hideToast, 5000);
 }
 
 /* ==================== HELPERS */
@@ -1816,7 +1856,7 @@ function renderDirectory() {
         </td>
         <td>
           <div>${escapeHtml(hours.standard || "—")}</div>
-          
+
           ${typeof hours.noon_break === "boolean" ? `<div class="directory-detail">${hours.noon_break ? "Observes Noon Break" : "No Noon Break"}</div>` : ""}
           ${hours.cut_off_time ? `<div class="directory-detail">Cut-off: ${escapeHtml(hours.cut_off_time)}</div>` : ""}
         </td>

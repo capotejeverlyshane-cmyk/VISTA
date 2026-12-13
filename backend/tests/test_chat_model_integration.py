@@ -29,12 +29,15 @@ class SavedModelResponseTests(unittest.TestCase):
             ("How do I get a birth certificate?", "en"),
             ("Paano kumuha ng birth certificate?", "tl"),
             ("Unsaon pagkuha og birth certificate?", "bis"),
-            ("What are the requirements for business permit?", "en"),
-            ("Ano ang requirements para sa business permit?", "tl"),
-            ("Unsay kinahanglan para sa business permit?", "bis"),
-            ("What are the requirements for MTOP?", "en"),
-            ("Ano ang kailangan para sa MTOP?", "tl"),
-            ("Unsay requirements sa MTOP?", "bis"),
+            ("Where can I renew my business permit?", "en"),
+        )
+        broad_questions = (
+            ("What are the requirements for business permit?", "en", "awaiting_business_permit_type"),
+            ("Ano ang requirements para sa business permit?", "tl", "awaiting_business_permit_type"),
+            ("Unsay kinahanglan para sa business permit?", "bis", "awaiting_business_permit_type"),
+            ("What are the requirements for MTOP?", "en", "awaiting_mtop_type"),
+            ("Ano ang kailangan para sa MTOP?", "tl", "awaiting_mtop_type"),
+            ("Unsay requirements sa MTOP?", "bis", "awaiting_mtop_type"),
         )
         with (
             patch("routers.chat.ANSWERS", self.answers),
@@ -47,6 +50,12 @@ class SavedModelResponseTests(unittest.TestCase):
                     self.assertEqual(response["intent"], expected_intent)
                     self.assertEqual(response["language"], language)
                     self.assertEqual(response["reply"], self.answers[expected_intent]["answers"][language].strip())
+            for message, language, context in broad_questions:
+                with self.subTest(message=message):
+                    response = asyncio.run(chat(ChatRequest(message=message), make_request()))
+                    self.assertEqual(response["intent"], "disambiguation")
+                    self.assertEqual(response["context"], context)
+                    self.assertEqual(response["language"], language)
 
     def test_all_menu_selections_use_real_model_labels(self):
         from routers.chat import FOLLOW_UP_QUERIES
@@ -59,10 +68,10 @@ class SavedModelResponseTests(unittest.TestCase):
                 "cmo_transfer_of_ownership_change_location",
             ),
             "awaiting_mtop_type": (
-                "cmo_motorized_tricycle_operators_permit_franchise_new",
+                "cmo_motorized_tricycle_operators_permit_franchise_new_application_grantee",
                 "cmo_franchise_renewal",
-                "cmo_motorized_tricycle_operators_permit_annual_mayor_s_permit",
-                "cmo_tricycle_dropping",
+                "cmo_motorized_tricycle_operators_permit_annual_mayors_permit",
+                "cmo_motorized_tricycle_operators_permit_dropping_of_franchise",
                 "cmo_motorized_tricycle_operators_permit_substitution_of_unit",
                 "cmo_mtop_transfer",
             ),

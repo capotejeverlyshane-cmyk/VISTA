@@ -1,41 +1,81 @@
 import { state } from './state.js';
-import { auth } from './config.js';
+import { API_URL, auth } from './config.js';
 import { getInitials, isValidEmail, showToast } from './utils.js';
 import { loadHistoryForUser, renderHistory, persistHistory } from './history.js';
-import { clearChat, renderCurrentChat } from './chat.js';
+import { clearChat, renderCurrentChat, startNewChat } from './chat.js';
 import { showView, setActiveNav, closeSidebarMobile, showModal } from './ui.js';
 
 /* ==================== AUTH STATE */
 export function listenAuthState() {
-  auth.onAuthStateChanged(async (user) => {
-    if (user) {
-      state.loggedIn = true;
-      state.username = user.displayName || user.email?.split("@")[0] || user.phoneNumber || "User";
-      state.userEmail = user.email || user.phoneNumber || "";
-      state.userPhoto = user.photoURL || "";
-      state.userId = user.uid;
-      loadHistoryForUser();
-
-      if (state.currentSessionId && (!state.currentMessages || state.currentMessages.length === 0)) {
-        const recoveredItem = state.history.find(h => h.id.toString() === state.currentSessionId);
-        if (recoveredItem && recoveredItem.messages && recoveredItem.messages.length > 0) {
-          state.currentMessages = [...recoveredItem.messages];
-          sessionStorage.setItem("vista_current_messages", JSON.stringify(state.currentMessages));
-          renderCurrentChat();
-        }
-      }
-    } else {
-      state.loggedIn = false;
-      state.username = "";
-      state.userEmail = "";
-      state.userPhoto = "";
-      state.userId = "";
-      state.history = [];
+  let initial = true;
+  auth.onAuthStateChanged(user => {
+    applyCitizenSession(user);
+    if (initial) {
+      initial = false;
+      checkEmailSignInLink();
     }
-
-    updateAuthUI();
-    renderHistory();
   });
+}
+
+export async function reportUserEvent(event, body = {}, signedOutToken = null) {
+  try {
+    const token = signedOutToken || await auth.currentUser.getIdToken(event === "registered" || event === "login");
+    const res = await fetch(`${API_URL}/api/user/${event}`, {
+      method: "POST",
+      keepalive: true,
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json();
+    if (!res.ok || data.status !== "success") throw new Error(data.message || data.detail || res.statusText);
+  } catch (error) {
+    console.error(`Failed to report ${event}:`, error);
+  }
+}
+
+// Only explicit sign-ins count. Firebase also restores a session on every page load.
+function reportCitizenLogin(user) {
+  if (user?.email && user.emailVerified && auth.currentUser?.uid === user.uid) {
+    reportUserEvent("login");
+  }
+}
+
+function applyCitizenSession(user) {
+  if (state.userId && (state.userId !== user?.uid || !user?.emailVerified)) {
+    startNewChat();
+    closeAccountPopover();
+    closeEditProfileModal();
+  }
+  if (user?.email && user.emailVerified) {
+    if (state.userId !== user.uid) reportUserEvent("registered");
+    state.loggedIn = true;
+    state.username = user.displayName || user.email.split("@")[0];
+    state.userEmail = user.email;
+    state.userPhoto = user.photoURL || "";
+    state.userId = user.uid;
+    loadHistoryForUser();
+    if (!emailLinkToConfirm) closeLoginModal();
+
+    if (state.currentSessionId && !state.currentMessages?.length) {
+      const recoveredItem = state.history.find(h => h.id.toString() === state.currentSessionId);
+      if (recoveredItem?.messages?.length) {
+        state.currentMessages = [...recoveredItem.messages];
+        sessionStorage.setItem("vista_current_messages", JSON.stringify(state.currentMessages));
+        renderCurrentChat();
+      }
+    }
+  } else {
+    state.loggedIn = false;
+    state.username = "";
+    state.userEmail = "";
+    state.userPhoto = "";
+    state.userId = "";
+    state.history = [];
+    if (user && !auth.isSignInWithEmailLink(window.location.href)) openLoginModal();
+  }
+
+  updateAuthUI();
+  renderHistory();
 }
 
 export function updateAuthUI() {
@@ -103,6 +143,7 @@ export function closeAccountPopover() {
 
 /* ==================== EDIT PROFILE MODAL */
 export function openEditProfileModal() {
+  if (!state.loggedIn) return openLoginModal();
   const overlay = document.getElementById("editProfileModalOverlay");
   if (!overlay) return;
 
@@ -139,6 +180,7 @@ export function bindEditProfileModal() {
 
   if (saveBtn) {
     saveBtn.addEventListener("click", () => {
+      if (!state.loggedIn) return;
       const nameInput = document.getElementById("editDisplayName");
       const newName = nameInput ? nameInput.value.trim() : "";
       if (!newName) return;
@@ -229,6 +271,15 @@ export function bindAuth() {
   
   const emailContinueBtn = document.querySelector('#emailLoginForm .auth-continue-btn');
   if(emailContinueBtn) emailContinueBtn.addEventListener("click", performEmailLogin);
+  document.getElementById("checkVerifiedEmail").addEventListener("click", checkVerifiedEmail);
+  document.getElementById("switchCitizenAccount").addEventListener("click", async () => {
+    try {
+      await signOutCitizen();
+      openLoginModal();
+    } catch {
+      showLoginError("Could not switch accounts. Please try again.");
+    }
+  });
   
   const phoneLoginBtn = document.getElementById("phoneLoginBtn");
   if(phoneLoginBtn) phoneLoginBtn.addEventListener("click", performPhoneLogin);
@@ -253,8 +304,11 @@ export async function performGoogleLogin() {
     provider.addScope("email");
     provider.addScope("profile");
     const result = await auth.signInWithPopup(provider);
-    closeLoginModal();
-    showToast(`Welcome, ${result.user.displayName || "User"}!`);
+    if (result.user.emailVerified) {
+      reportCitizenLogin(result.user);
+      closeLoginModal();
+      showToast(`Welcome, ${result.user.displayName || "User"}!`);
+    } else openLoginModal();
   } catch (error) {
     console.error(error);
     showLoginError(error.message || "Google sign-in failed.");
@@ -262,9 +316,31 @@ export async function performGoogleLogin() {
 }
 
 /* ==================== EMAIL MAGIC LINK */
+let emailLinkToConfirm = "";
+const emailStorageKey = "vista_email_for_signin";
+
+async function checkVerifiedEmail() {
+  const user = auth.currentUser;
+  if (!user) return openLoginModal();
+  try {
+    await user.reload();
+    if (auth.currentUser?.uid !== user.uid) return;
+    if (user.email && user.emailVerified) {
+      if (!state.loggedIn) reportCitizenLogin(user);
+      applyCitizenSession(user);
+      showToast("Email verified. Your citizen account is ready.");
+    } else {
+      showLoginError("Open the verification email first, then check again.");
+    }
+  } catch {
+    showLoginError("Could not confirm verification. Sign in again or retry.");
+  }
+}
+
 export async function performEmailLogin() {
   const emailInput = document.getElementById("loginEmail");
   const continueBtn = document.querySelector('#emailLoginForm .auth-continue-btn');
+  if (continueBtn?.disabled) return;
   const email = emailInput?.value.trim() || "";
 
   if (!email) {
@@ -277,11 +353,13 @@ export async function performEmailLogin() {
     return;
   }
 
+  const pendingUser = auth.currentUser && !auth.currentUser.emailVerified ? auth.currentUser : null;
+  let buttonLabel = continueBtn.textContent;
   try {
     hideLoginError();
     if (continueBtn) {
       continueBtn.disabled = true;
-      continueBtn.textContent = "Sending...";
+      continueBtn.textContent = emailLinkToConfirm ? "Verifying…" : "Sending…";
     }
 
     const actionCodeSettings = {
@@ -289,38 +367,95 @@ export async function performEmailLogin() {
       handleCodeInApp: true
     };
 
-    await auth.sendSignInLinkToEmail(email, actionCodeSettings);
-    localStorage.setItem("vista_email_for_signin", email);
-    showToast(`Sign-in link sent to ${email}`);
-    closeLoginModal();
+    if (emailLinkToConfirm) {
+      const owner = phoneLinkOwner(emailLinkToConfirm);
+      const current = auth.currentUser;
+      if (owner && current?.uid !== owner) {
+        showLoginError("Open this link in the browser where you signed in by phone.");
+        return;
+      }
+      const result = owner
+        ? await current.linkWithCredential(firebase.auth.EmailAuthProvider.credentialWithLink(email, emailLinkToConfirm))
+        : await auth.signInWithEmailLink(email, emailLinkToConfirm);
+      emailLinkToConfirm = "";
+      localStorage.removeItem(emailStorageKey);
+      window.history.replaceState({}, document.title, window.location.pathname);
+      applyCitizenSession(result.user);
+      reportCitizenLogin(result.user);
+      closeLoginModal();
+      showToast(result.additionalUserInfo?.isNewUser
+        ? "Email verified. Your citizen account is ready." : "Email verified. Welcome back!");
+      return;
+    }
+    if (pendingUser?.email && pendingUser.email.toLowerCase() !== email.toLowerCase()) {
+      await pendingUser.verifyBeforeUpdateEmail(email, { url: actionCodeSettings.url });
+    } else {
+      const headers = { "Content-Type": "application/json" };
+      if (pendingUser) headers.Authorization = `Bearer ${await pendingUser.getIdToken()}`;
+      const mailResponse = await fetch(`${API_URL}/api/accounts/verification`, {
+        method: "POST", headers, body: JSON.stringify({ email, verify_existing: Boolean(pendingUser?.email) })
+      });
+      const delivery = await mailResponse.json();
+      if (!mailResponse.ok) throw new Error(typeof delivery.detail === "string" ? delivery.detail : "Could not send the email.");
+      if (delivery.delivery === "sent") {
+        if (!pendingUser?.email) localStorage.setItem(emailStorageKey, email);
+      } else if (pendingUser?.email) {
+        const settings = { url: actionCodeSettings.url };
+        await pendingUser.sendEmailVerification(settings);
+      } else {
+        if (pendingUser) {
+          const returnUrl = new URL(actionCodeSettings.url);
+          returnUrl.searchParams.set("verifyPhoneAccount", pendingUser.uid);
+          actionCodeSettings.url = returnUrl.href;
+        }
+        await auth.sendSignInLinkToEmail(email, actionCodeSettings);
+        localStorage.setItem(emailStorageKey, email);
+      }
+    }
+    document.getElementById("authTitle").textContent = "Check your email";
+    document.getElementById("authInstructions").textContent =
+      `Open the verification link sent to ${email}.` +
+      (pendingUser ? " Then return here and select “I’ve verified my email”." : "");
+    buttonLabel = "Resend verification link";
   } catch (error) {
-    console.error("Email login error:", error);
-    showLoginError(error.message || "Unable to send sign-in link.");
+    if (["auth/expired-action-code", "auth/invalid-action-code", "auth/invalid-credential"].includes(error.code) && emailLinkToConfirm) {
+      emailLinkToConfirm = "";
+      window.history.replaceState({}, document.title, window.location.pathname);
+      localStorage.removeItem(emailStorageKey);
+      openLoginModal();
+      emailInput.value = email;
+      buttonLabel = "Send a new verification link";
+      showLoginError("This link has expired, was already used, or does not match this email. Request a new link.");
+    } else {
+      showLoginError(error.code === "auth/too-many-requests"
+        ? "Too many requests. Please wait before trying again."
+        : error.message || "Could not verify your email. Please try again.");
+    }
   } finally {
     if (continueBtn) {
       continueBtn.disabled = false;
-      continueBtn.textContent = "Continue";
+      continueBtn.textContent = buttonLabel;
     }
   }
 }
 
-export function checkEmailSignInLink() {
-  if (auth.isSignInWithEmailLink(window.location.href)) {
-    let email = localStorage.getItem("vista_email_for_signin");
-    if (!email) email = prompt("Please confirm your email:");
-    if (!email) return;
+function phoneLinkOwner(link) {
+  const url = new URL(link);
+  if (url.searchParams.has("verifyPhoneAccount")) return url.searchParams.get("verifyPhoneAccount");
+  const redirect = url.searchParams.get("continueUrl");
+  if (!redirect) return null;
+  try { return new URL(redirect).searchParams.get("verifyPhoneAccount"); }
+  catch { return null; }
+}
 
-    auth.signInWithEmailLink(email, window.location.href)
-      .then(() => {
-        localStorage.removeItem("vista_email_for_signin");
-        showToast("Successfully signed in!");
-        window.history.replaceState({}, document.title, window.location.pathname);
-      })
-      .catch((error) => {
-        console.error(error);
-        showToast("Email sign-in failed.");
-      });
-  }
+function checkEmailSignInLink() {
+  if (!auth.isSignInWithEmailLink(window.location.href)) return;
+  emailLinkToConfirm = window.location.href;
+  openLoginModal();
+  const email = localStorage.getItem(emailStorageKey);
+  if (!email) return;
+  document.getElementById("loginEmail").value = email;
+  return performEmailLogin();
 }
 
 /* ==================== PHONE LOGIN */
@@ -433,9 +568,12 @@ export async function verifyOTP() {
   if (!state.confirmationResult) return showToast("Session expired. Please try again.");
 
   try {
-    await state.confirmationResult.confirm(code);
-    closeLoginModal();
-    showToast("Phone verified successfully!");
+    const { user } = await state.confirmationResult.confirm(code);
+    if (user.emailVerified) {
+      reportCitizenLogin(user);
+      closeLoginModal();
+      showToast("Signed in successfully.");
+    } else openLoginModal();
   } catch (error) {
     console.error(error);
     showToast("Invalid verification code.");
@@ -525,7 +663,21 @@ export function resetLoginModal() {
   const modeLabel = document.getElementById("authModeLabel");
   const modeIcon = document.getElementById("authModeIcon");
 
-  if (email) email.value = "";
+  const pendingUser = !emailLinkToConfirm && auth.currentUser && !auth.currentUser.emailVerified
+    ? auth.currentUser : null;
+  const emailOnly = Boolean(emailLinkToConfirm || pendingUser);
+  document.getElementById("authTitle").textContent = emailOnly ? "Verify your email" : "Register or sign in to VISTA";
+  document.getElementById("authInstructions").textContent = emailLinkToConfirm
+    ? "Enter the email address that received this link."
+    : pendingUser ? "Verify your email to unlock your citizen profile and saved chat history."
+    : "Open the link in your email to create your citizen account or sign in.";
+  for (const selector of ["#googleLoginBtn", "#authModeToggleBtn", ".modern-divider"]) {
+    document.querySelector(selector).style.display = emailOnly ? "none" : "";
+  }
+  document.getElementById("checkVerifiedEmail").style.display = pendingUser ? "" : "none";
+  document.getElementById("switchCitizenAccount").style.display = pendingUser ? "" : "none";
+  emailForm.querySelector(".auth-continue-btn").textContent = emailLinkToConfirm ? "Verify email" : "Send verification link";
+  if (email) email.value = pendingUser?.email || "";
   if (phone) phone.value = "";
   if (errorEl) {
     errorEl.textContent = "";
@@ -581,24 +733,40 @@ export function toggleAuthMode() {
 }
 
 export function showLoginError(message) {
-  const el = document.getElementById("loginError");
+  const phoneForm = document.getElementById("phoneLoginForm");
+  const el = document.getElementById(phoneForm && phoneForm.style.display !== "none" ? "phoneLoginError" : "loginError");
   if (!el) return;
   el.textContent = message;
   el.style.display = "block";
 }
 
 export function hideLoginError() {
-  const el = document.getElementById("loginError");
-  if (!el) return;
-  el.textContent = "";
-  el.style.display = "none";
+  for (const el of document.querySelectorAll("#loginError, #phoneLoginError")) {
+    el.textContent = "";
+    el.style.display = "none";
+  }
 }
 
 /* ==================== LOGOUT */
+async function signOutCitizen() {
+  const user = auth.currentUser;
+  // Start reading the current token before Firebase clears the session. A failed
+  // sign-out must not create a logout event, and logging must not block sign-out.
+  const token = user?.emailVerified && user.email
+    ? user.getIdToken().catch(() => null) : null;
+  await auth.signOut();
+  if (token) {
+    token.then(value => {
+      if (value) reportUserEvent("logout", {}, value);
+      else console.warn("Sign-out audit unavailable");
+    });
+  }
+}
+
 export function performLogout() {
   showModal("Log Out?", "Are you sure you want to log out?", async () => {
     try {
-      await auth.signOut();
+      await signOutCitizen();
       clearChat();
       showToast("Logged out successfully.");
     } catch (error) {

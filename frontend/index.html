@@ -114,8 +114,8 @@
         <!-- LOGGED OUT HISTORY PLACEHOLDER -->
         <div class="nav-section" id="historyLockedState">
           <div class="locked-history-card">
-            <strong>Chat history requires login</strong>
-            <p>Sign in to save and access your conversation history.</p>
+            <strong>Chat history requires a verified email</strong>
+            <p>Sign in with a verified email to save and open your conversations.</p>
           </div>
         </div>
 
@@ -359,7 +359,7 @@
             </div>
           </div>
 
-          <div class="settings-group" id="historySettingsGroup">
+          <div class="settings-group" id="historySettingsGroup" style="display:none">
             <h3>Chat History</h3>
             <div class="setting-row">
               <div class="setting-info">
@@ -399,16 +399,16 @@
   <!-- LOGIN MODAL -->
   <div class="modal-overlay" id="loginModalOverlay">
     <div class="modal login-modal modern-auth-modal">
-      <button class="login-close-btn" onclick="closeLoginModal()">
+      <button class="login-close-btn">
         <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
           <line x1="18" y1="6" x2="6" y2="18" />
           <line x1="6" y1="6" x2="18" y2="18" />
         </svg>
       </button>
 
-      <h3>Sign in to VISTA</h3>
-      <p class="login-subtitle">
-        Save your chat history and get a personalized experience.
+      <h3 id="authTitle">Register or sign in to VISTA</h3>
+      <p class="login-subtitle" id="authInstructions" role="status">
+        Open the link in your email to create your citizen account or sign in.
       </p>
 
       <div class="auth-main-actions" id="authMainActions">
@@ -432,7 +432,7 @@
         </button>
 
         <!-- TOGGLE PHONE / EMAIL -->
-        <button class="auth-pill-btn" id="authModeToggleBtn" onclick="toggleAuthMode()">
+        <button class="auth-pill-btn" id="authModeToggleBtn">
           <svg class="auth-svg auth-mode-icon" id="authModeIcon" width="20" height="20" fill="none"
             stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path
@@ -450,7 +450,9 @@
               autocomplete="email" />
           </div>
           <div class="login-error" id="loginError" style="display:none;">Invalid credentials.</div>
-          <button class="auth-continue-btn" onclick="performEmailLogin()">Continue</button>
+          <button class="auth-continue-btn">Send verification link</button>
+          <button class="auth-pill-btn" id="checkVerifiedEmail" style="display:none">I’ve verified my email</button>
+          <button class="auth-pill-btn" id="switchCitizenAccount" style="display:none">Use another account</button>
         </div>
 
         <!-- PHONE FORM (hidden by default, shown when toggled) -->
@@ -468,10 +470,10 @@
           </div>
           <div class="login-field phone-field modern-phone-field">
             <span class="phone-prefix" id="phonePrefix">+63</span>
-            <input type="tel" id="loginPhone" placeholder="9171234567" maxlength="10" autocomplete="tel" />
+            <input type="tel" id="loginPhone" placeholder="9171234567" maxlength="15" autocomplete="tel" />
           </div>
           <div class="login-error" id="phoneLoginError" style="display:none;">Invalid phone number.</div>
-          <button class="auth-continue-btn" id="phoneLoginBtn" onclick="performPhoneLogin()">Continue</button>
+          <button class="auth-continue-btn" id="phoneLoginBtn">Continue</button>
         </div>
       </div>
 
@@ -486,9 +488,9 @@
           <input type="text" maxlength="1" class="otp-input" data-index="4" />
           <input type="text" maxlength="1" class="otp-input" data-index="5" />
         </div>
-        <button class="auth-continue-btn" onclick="verifyOTP()">Verify</button>
-        <button class="resend-btn" onclick="resendOTP()">Resend Code</button>
-        <button class="back-auth-btn" onclick="resetLoginModal()">Back</button>
+        <button class="auth-continue-btn">Verify</button>
+        <button class="resend-btn">Resend Code</button>
+        <button class="back-auth-btn">Back</button>
       </div>
 
       <div id="recaptcha-container"></div>

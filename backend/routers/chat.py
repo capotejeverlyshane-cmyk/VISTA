@@ -4,6 +4,7 @@ import time
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field, field_validator
 from services.cache import ANSWERS, TRAINING_PHRASES
+from services.notification_events import notify_dashboards
 from services.nlp import (
     DISAMBIGUATION_RULES,
     LANGUAGE_ALIASES,
@@ -14,6 +15,8 @@ from services.nlp import (
     summarize_text,
 )
 from utils.preprocess import clean_text
+from services.citizen_identity import citizen_claims
+from starlette.concurrency import run_in_threadpool
 from supabase_client import supabase
 
 router = APIRouter()
@@ -260,66 +263,59 @@ async def chat(request: ChatRequest, req: Request):
         "Chat prediction: intent=%s language=%s confidence=%s", intent, lang, confidence
     )
     ip = req.client.host if req.client else None
+    claims = await run_in_threadpool(citizen_claims, req, False) if req.headers.get("Authorization") else {}
+    citizen_uid = claims.get("uid") if claims.get("email_verified") else None
 
     # Functional Requirement #4: 80% threshold on calibrated confidence
     if not intent or confidence is None or confidence < 0.8:
         print(f"LOW CL: {confidence}")
-        log_unresolved_chat(model_input, confidence)
-
-        log_chat(user_msg, intent or "unresolved", ip, False, confidence, lang=lang)
-
-        return make_reply(fallback_reply(lang, "unresolved"), lang, "unresolved")
+        response = make_reply(fallback_reply(lang, "unresolved"), lang, "unresolved")
+        response["review_queued"] = log_chat(
+            user_msg, intent or "unresolved", ip, False, confidence, lang=lang, citizen_uid=citizen_uid
+        )
+        return response
 
     answer = answer_for_intent(intent, lang, "")
     if not answer:
         logger.warning(
             "Missing knowledge-base answer: intent=%s language=%s", intent, lang
         )
-        log_chat(user_msg, intent, ip, False, confidence, lang=lang)
-        return make_reply(fallback_reply(lang, "missing_intent"), lang, intent)
+        response = make_reply(fallback_reply(lang, "missing_intent"), lang, intent)
+        response["review_queued"] = log_chat(
+            user_msg, intent, ip, False, confidence, lang=lang, citizen_uid=citizen_uid
+        )
+        return response
 
     response = make_reply(answer, lang, intent)
     # Extractive summarization via LsaSummarizer for detailed responses
-    response["summary"] = summarize_text(answer)
-    log_chat(user_msg, intent, ip, True, confidence, lang=lang)
+    response["summary"] = summarize_text(answer) if lang == "en" else answer
+    log_chat(user_msg, intent, ip, True, confidence, lang=lang, citizen_uid=citizen_uid)
     return response
 
 
-def log_unresolved_chat(question, confidence):
-
+def log_chat(msg, intent, ip, resolved, confidence=0.0, lang="en", citizen_uid=None) -> bool:
+    activity = {
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "user_message": msg,
+        "predicted_intent": intent,
+        "confidence": confidence,
+        "language": lang,
+    }
+    if citizen_uid:
+        activity["citizen_uid"] = citizen_uid
+    if not resolved:
+        activity["needs_review"] = True
     try:
-        supabase.table("unresolved_queries").insert(
-            {
-                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                "question": question,
-                "confidence": confidence,
-                # "resolved": resolved,
-            }
-        ).execute()
+        supabase.table("chat_logs").insert(activity).execute()
+    except Exception as exc:
+        # Database error details can include the entire submitted row.
+        logger.error("Chat save failed (review=%s, code=%s, error=%s)",
+                     not resolved, getattr(exc, "code", None), type(exc).__name__)
+        return False
 
-    except Exception as e:
-        print(f"[ERROR] Failed to log chat: {e}")
-
-
-def log_chat(msg, intent, ip, resolved, confidence=0.0, lang="en"):
-
-    try:
-        supabase.table("chat_logs").insert(
-            {
-                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                "user_message": msg,
-                "predicted_intent": intent,
-                "confidence": confidence,
-                "language": lang,
-            }
-        ).execute()
-        logger.info(
-            "Chat handled: intent=%s lang=%s ip=%s resolved=%s confidence=%s",
-            intent,
-            lang,
-            ip,
-            resolved,
-            confidence,
-        )
-    except Exception as e:
-        print(f"[ERROR] Failed to log chat: {e}")
+    # Both the queue and audit triggers commit with the chat row.
+    if not resolved:
+        notify_dashboards()
+    logger.info("Chat handled: intent=%s lang=%s ip=%s resolved=%s confidence=%s",
+                intent, lang, ip, resolved, confidence)
+    return True
