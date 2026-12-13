@@ -45,13 +45,43 @@
   let page = 0;
   let generation = 0;
   const filters = byId("auditFilters");
+  const body = byId("auditRows");
+  const headers = Array.from(body.closest("table").tHead.rows[0].cells, cell => cell.textContent);
+  const pageSize = 50;
+  let appliedFilters = new URLSearchParams();
+  function displayLabel(value) {
+    return String(value || "—").replaceAll("_", " ").replace(/^./, char => char.toUpperCase());
+  }
+  function addActivity(item) {
+    const row = body.insertRow();
+    const cells = headers.map(label => {
+      const cell = row.insertCell();
+      cell.dataset.label = label;
+      return cell;
+    });
+    const date = new Date(item.created_at);
+    const time = document.createElement("span");
+    time.className = "audit-time";
+    time.textContent = date.toLocaleTimeString();
+    cells[0].append(date.toLocaleDateString(), time);
+    cells[1].textContent = item.actor || "—";
+    cells[2].textContent = /^admin(istrator)?$/i.test(item.role) ? "Administrator" : displayLabel(item.role);
+    cells[3].textContent = displayLabel(item.module);
+    cells[4].textContent = displayLabel(item.action);
+    cells[5].textContent = item.description || "—";
+    const badge = document.createElement("span");
+    badge.className = "audit-status";
+    badge.dataset.status = (item.status || "").toLowerCase();
+    badge.textContent = displayLabel(item.status);
+    cells[6].append(badge);
+  }
   async function loadAudit() {
     const version = ++generation;
     const token = sessionStorage.getItem("vista_admin_token");
-    const query = new URLSearchParams(new FormData(filters));
+    const query = new URLSearchParams(appliedFilters);
     query.set("page", page);
-    const body = byId("auditRows");
     body.replaceChildren();
+    byId("auditPage").textContent = "";
     byId("auditStatus").textContent = "Loading activity…";
     byId("auditPrev").disabled = byId("auditNext").disabled = true;
     try {
@@ -59,20 +89,31 @@
       if (!res.ok) throw new Error("Unable to load activity.");
       const data = await res.json();
       if (version !== generation || !adminState.authenticated || token !== sessionStorage.getItem("vista_admin_token")) return;
-      for (const item of data.items) {
-        const row = body.insertRow();
-        for (const value of [new Date(item.created_at).toLocaleString(), item.actor, item.role, item.module, item.action, item.description, item.status])
-          row.insertCell().textContent = value;
-      }
-      byId("auditStatus").textContent = data.total ? `Page ${page+1} of ${Math.ceil(data.total/50)} · ${data.total} activities` : "No matching activity.";
+      data.items.forEach(addActivity);
+      body.closest(".audit-results").scrollTop = 0;
+      const start = page * pageSize;
+      byId("auditStatus").textContent = data.total
+        ? `${start + 1}–${start + data.items.length} of ${data.total} ${data.total === 1 ? "activity" : "activities"}`
+        : "No matching activity.";
+      byId("auditPage").textContent = data.total ? `Page ${page + 1} of ${Math.ceil(data.total / pageSize)}` : "";
       byId("auditPrev").disabled = page === 0;
-      byId("auditNext").disabled = (page+1)*50 >= data.total;
+      byId("auditNext").disabled = start + pageSize >= data.total;
     } catch (error) {
       if (version === generation) byId("auditStatus").textContent = error.message;
     }
   }
-  document.querySelector('[data-target="audit"]').onclick = () => { page=0; loadAudit(); };
-  filters.onsubmit = event => { event.preventDefault(); page=0; loadAudit(); };
+  function applyFilters() {
+    appliedFilters = new URLSearchParams(new FormData(filters));
+    page = 0;
+    loadAudit();
+  }
+  document.querySelector('[data-target="audit"]').onclick = applyFilters;
+  filters.onsubmit = event => { event.preventDefault(); applyFilters(); };
+  filters.querySelectorAll("select").forEach(select => select.onchange = applyFilters);
+  byId("auditReset").onclick = () => {
+    filters.reset();
+    applyFilters();
+  };
   byId("auditPrev").onclick = () => { page--; loadAudit(); };
   byId("auditNext").onclick = () => { page++; loadAudit(); };
 })();

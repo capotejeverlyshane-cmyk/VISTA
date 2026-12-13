@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="admin.css?v=4">
+  <link rel="stylesheet" href="admin.css?v=6">
 </head>
 <body>
   <!-- Admin Login Gate -->
@@ -33,7 +33,7 @@
         <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 3h4a2 2 0 012 2v14a2 2 0 01-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
         Sign In
       </button>
-      <button type="button" id="forgotAdminPassword" class="btn secondary small">Forgot password?</button>
+      <button type="button" id="forgotAdminPassword" class="admin-login-recovery">Forgot password?</button>
     </div>
   </div>
   <dialog id="recoveryDialog" class="account-recovery">
@@ -97,7 +97,12 @@
           </span>
           <span class="nav-label">Interaction Logs</span>
         </a>
-        <a href="#" class="nav-item" data-target="audit"><span class="nav-label">Activity audit</span></a>
+        <a href="#" class="nav-item" data-target="audit">
+          <span class="nav-icon" aria-hidden="true">
+            <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/></svg>
+          </span>
+          <span class="nav-label">Activity Audit</span>
+        </a>
         <a href="#" class="nav-item" data-target="directory">
           <span class="nav-icon">
             <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2" ry="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/></svg>
@@ -434,16 +439,57 @@
         </section>
 
         <!-- Directory Management Section -->
-        <section id="audit" class="view-section"><div class="card" style="padding:20px">
-          <form id="auditFilters" class="audit-filters">
-            <label>Search activity<input type="search" name="q" maxlength="160" placeholder="User, action, or description"></label>
-            <label>Role<select name="role"><option value="">All roles</option><option>administrator</option><option>citizen</option><option>guest</option><option>system</option></select></label>
-            <label>Status<select name="status"><option value="">All statuses</option><option>completed</option><option>accepted</option><option>failed</option><option>needs review</option></select></label>
-            <button class="btn secondary">Search</button>
-          </form><p id="auditStatus" role="status"></p>
-          <div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Date and time</th><th>User</th><th>Role</th><th>Module</th><th>Action</th><th>Description</th><th>Status</th></tr></thead><tbody id="auditRows"></tbody></table></div>
-          <button class="btn secondary small" id="auditPrev" disabled>Previous</button> <button class="btn secondary small" id="auditNext" disabled>Next</button>
-        </div></section>
+        <section id="audit" class="view-section" aria-label="Activity audit">
+          <div class="card audit-card">
+            <form id="auditFilters" class="audit-filters" role="search" aria-label="Activity audit">
+              <label class="audit-query">Search activity
+                <input type="search" name="q" maxlength="160" placeholder="User, action, or description">
+              </label>
+              <label>Role
+                <select name="role">
+                  <option value="">All roles</option>
+                  <option value="administrator">Administrator</option>
+                  <option value="citizen">Citizen</option>
+                  <option value="guest">Guest</option>
+                  <option value="system">System</option>
+                </select>
+              </label>
+              <label>Status
+                <select name="status">
+                  <option value="">All statuses</option>
+                  <option value="completed">Completed</option>
+                  <option value="accepted">Accepted</option>
+                  <option value="failed">Failed</option>
+                  <option value="needs review">Needs review</option>
+                </select>
+              </label>
+              <div class="audit-actions">
+                <button type="submit" class="btn primary">
+                  <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+                  Search
+                </button>
+                <button type="button" id="auditReset" class="btn secondary">Reset</button>
+              </div>
+            </form>
+            <div class="table-container audit-results" tabindex="0" role="region" aria-label="Audit results">
+              <table class="data-table" aria-label="Activity log">
+                <thead><tr>
+                  <th scope="col">Date and time</th><th scope="col">User</th><th scope="col">Role</th>
+                  <th scope="col">Module</th><th scope="col">Action</th><th scope="col">Description</th><th scope="col">Status</th>
+                </tr></thead>
+                <tbody id="auditRows"></tbody>
+              </table>
+            </div>
+            <div class="audit-footer">
+              <p id="auditStatus" role="status"></p>
+              <nav class="audit-pages" aria-label="Audit pages">
+                <button type="button" class="btn secondary" id="auditPrev" disabled>Previous</button>
+                <span id="auditPage"></span>
+                <button type="button" class="btn secondary" id="auditNext" disabled>Next</button>
+              </nav>
+            </div>
+          </div>
+        </section>
         <section id="directory" class="view-section">
           <div class="card">
             <div class="card-header">
@@ -829,6 +875,6 @@
 
   <script src="admin-alerts.js?v=5"></script>
   <script src="admin.js?v=5"></script>
-  <script src="admin-accounts.js"></script>
+  <script src="admin-accounts.js?v=2"></script>
 </body>
 </html>
